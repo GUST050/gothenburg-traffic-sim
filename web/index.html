@@ -9,6 +9,7 @@
        which otherwise logs a 404 on every load (no server file needed). -->
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%231f9d55'/%3E%3Ccircle cx='8' cy='8' r='3' fill='%23dc2626'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="stress.css?v=1">
   <style>
     :root {
       --panel:      #18212b;
@@ -1070,6 +1071,7 @@
         <button class="task-card" data-task="demand" data-requires-api disabled title="Kräver lokal server och SUMO"><span class="task-card-icon">Körning</span><strong>Simulera datum</strong><span>Beräkna en dag eller period · körs lokalt</span></button>
         <button class="task-card" data-task="closure" data-requires-api disabled title="Kräver lokal server och SUMO"><span class="task-card-icon">Analys</span><strong>Vägavstängning</strong><span>Testa påverkan och lämplig tid · körs lokalt</span></button>
         <button class="task-card" data-task="signals" data-requires-api disabled title="Kräver lokal server och SUMO"><span class="task-card-icon">Optimering</span><strong>Trafiksignaler</strong><span>Analysera gröntider och rödtider · körs lokalt</span></button>
+        <button class="task-card" data-task="stress" data-requires-api disabled title="Kräver lokal server och SUMO"><span class="task-card-icon">Simulering</span><strong>Stresstesta trafik</strong><span>Lägg till fordon, vägspärrar och olyckor</span></button>
         <button class="task-card" data-task="history" data-requires-api disabled title="Kräver lokal server"><span class="task-card-icon">Historik</span><strong>Körhistorik</strong><span>Utförda studier och jobb · visas lokalt</span></button>
       </div>
       <div id="history-panel" hidden>
@@ -1085,6 +1087,89 @@
       </div>
     </div>
   </section>
+
+  <aside id="stress-panel" aria-label="Stresstesta trafik" hidden>
+    <p id="stress-notice" role="status">Läser SUMO-nätet…</p>
+    <fieldset id="stress-editor" disabled>
+      <legend>Körning</legend>
+      <div class="stress-fields">
+        <label>Körtid (sekunder)<input id="stress-duration" type="number" min="1" max="86400" value="1800"></label>
+        <label>Frö<input id="stress-seed" type="number" min="0" max="2147483647" value="42"></label>
+        <label>Hastighet<select id="stress-rate"><option value="1">1×</option><option value="5" selected>5×</option><option value="20">20×</option></select></label>
+        <label class="stress-check"><input id="stress-paused" type="checkbox"> Starta pausad</label>
+        <label class="stress-check"><input id="stress-background" type="checkbox"> Använd sparad q50-trafik</label>
+        <label id="stress-offset-label" hidden>Start efter början (sekunder)<input id="stress-offset" type="number" min="0" value="0"></label>
+      </div>
+      <p id="stress-background-note" class="stress-note"></p>
+    </fieldset>
+
+    <details open>
+      <summary>Fordon</summary>
+      <form id="stress-group-form">
+        <fieldset disabled>
+          <label for="stress-origin">Startväg</label>
+          <div class="stress-road"><input id="stress-origin" list="stress-roads" required><button type="button" class="action-btn" data-stress-pick="stress-origin" aria-pressed="false">Välj på kartan</button><button type="button" class="action-btn" data-stress-reverse="stress-origin" aria-label="Byt startvägens körriktning" hidden>↔</button></div>
+          <label for="stress-destination">Målväg</label>
+          <div class="stress-road"><input id="stress-destination" list="stress-roads" required><button type="button" class="action-btn" data-stress-pick="stress-destination" aria-pressed="false">Välj på kartan</button><button type="button" class="action-btn" data-stress-reverse="stress-destination" aria-label="Byt målvägens körriktning" hidden>↔</button></div>
+          <div class="stress-fields">
+            <label>Gruppnamn<input id="stress-group-id" placeholder="Automatiskt om tomt" pattern="[A-Za-z0-9_\-]{1,48}"></label>
+            <label>Antal<input id="stress-count" type="number" min="1" value="1" required></label>
+            <label><span id="stress-group-time">Första avgång (s)</span><input id="stress-first" type="number" min="0" value="0" required></label>
+            <label>Intervall (s, 0 för samtidigt)<input id="stress-interval" type="number" min="0" value="0" required></label>
+            <label>Körstil<select id="stress-style"><option value="normal">Normal</option><option value="aggressive">Aggressiv</option><option value="slow">Långsam</option></select></label>
+            <label>Program<select id="stress-vehicle-program"><option value="">Inget program</option></select></label>
+          </div>
+          <button type="submit" class="action-btn">Lägg till fordon</button>
+        </fieldset>
+      </form>
+      <ul id="stress-groups" class="stress-list"></ul>
+    </details>
+
+    <details>
+      <summary>Vägspärrar och olyckor</summary>
+      <form id="stress-incident-form">
+        <fieldset disabled>
+          <label for="stress-incident-edge">Riktad väg</label>
+          <div class="stress-road"><input id="stress-incident-edge" list="stress-roads" required><button type="button" class="action-btn" data-stress-pick="stress-incident-edge" aria-pressed="false">Välj på kartan</button><button type="button" class="action-btn" data-stress-reverse="stress-incident-edge" aria-label="Byt händelsevägens körriktning" hidden>↔</button></div>
+          <div class="stress-fields">
+            <label>Typ<select id="stress-incident-kind"><option value="roadblock">Vägspärr</option><option value="accident">Olycka</option></select></label>
+            <label id="stress-lanes-label" hidden>Körfält<select id="stress-lanes" multiple size="3"></select></label>
+            <label><span id="stress-incident-time">Start (s)</span><input id="stress-incident-start" type="number" min="0" value="0" required></label>
+            <label>Varaktighet (s)<input id="stress-incident-duration" type="number" min="1" value="120" required></label>
+          </div>
+          <button type="submit" class="action-btn">Lägg till händelse</button>
+        </fieldset>
+      </form>
+      <ul id="stress-incidents" class="stress-list"></ul>
+    </details>
+
+    <details>
+      <summary>Programmera förare</summary>
+      <form id="stress-program-form">
+        <fieldset disabled>
+          <label>Programnamn<input id="stress-program-id" pattern="[A-Za-z0-9_\-]{1,48}" required></label>
+          <label>Regler<textarea id="stress-program-source" rows="5" maxlength="4000" required spellcheck="false"></textarea></label>
+          <p class="stress-note">Välj en händelse (<code>start</code>, <code>blocked</code>, <code>queued 15</code> eller <code>clear</code>) och en åtgärd (<code>reroute</code>, <code>wait</code> vid vägspärr, <code>speed 0.8</code> eller <code>reset_speed</code>).</p>
+          <button type="submit" class="action-btn">Validera och spara</button>
+        </fieldset>
+      </form>
+      <ul id="stress-programs" class="stress-list"></ul>
+    </details>
+
+    <datalist id="stress-roads"></datalist>
+    <div class="stress-buttons" aria-label="Körkontroller">
+      <button id="stress-start" type="button" class="action-btn" disabled>Starta</button>
+      <button id="stress-pause" type="button" class="action-btn" hidden>Pausa</button>
+      <button id="stress-step" type="button" class="action-btn" hidden>Stega 1 s</button>
+      <label id="stress-live-rate-label" hidden>Hastighet<select id="stress-live-rate"><option value="1">1×</option><option value="5">5×</option><option value="20">20×</option></select></label>
+      <button id="stress-cancel" type="button" class="action-btn" hidden>Avbryt</button>
+      <button id="stress-replay" type="button" class="action-btn" hidden>Spela om</button>
+      <a id="stress-export" class="action-btn" download hidden>Resultat (JSON)</a>
+    </div>
+    <p id="stress-time"></p>
+    <p id="stress-command-status" role="status"></p>
+    <div id="stress-results" hidden></div>
+  </aside>
 
   <div id="brand">
     <h1>Göteborgs trafikmodell</h1>
@@ -1511,10 +1596,11 @@
   <script src="provider.js?v=17"></script>
   <script src="text.js?v=2"></script>
   <script src="animation.js?v=1"></script>
-  <script src="render.js?v=18"></script>
+  <script src="render.js?v=19"></script>
   <script src="controls.js?v=12"></script>
   <script src="clock.js?v=11"></script>
   <script src="polling.js?v=1"></script>
-  <script src="app.js?v=45"></script>
+  <script src="stress.js?v=1"></script>
+  <script src="app.js?v=46"></script>
 </body>
 </html>

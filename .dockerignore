@@ -1,0 +1,30 @@
+# Keep the build context to what the server and the SUMO build read.
+.git
+.github
+.venv
+.ai-flow
+ai-flow
+.claude
+.vscode
+**/__pycache__
+**/*.pyc
+.pytest_cache
+
+# Machine-local, rebuilt inside the image or at runtime.
+sumo/
+runs/
+cache/
+.osmnx_cache/
+web/data/scenarios_staging/
+web/data/features/flow_matrix.csv
+data/dirsplit/volumes/
+data/dirsplit/graphs/
+validation/*_outcome/
+validation/online_latency_baseline_v1/
+
+# Not needed to run the app.
+tests/
+docs/
+plots/
+Dockerfile
+compose.yaml

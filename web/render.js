@@ -15,6 +15,7 @@ const Render = (() => {
   const _edgeEntries = [];
   const _pending     = new Set();   // edges selected for closure, not yet simulated
   let _animationDirty = true;
+  let _stressMode = false, _stressLayers = null;
 
   const PENDING_STYLE = { color: '#b91c1c', weight: 5, opacity: 0.9, dashArray: '2 6' };
   // A street the simulation never reaches is NOT a street that happens to be
@@ -299,6 +300,7 @@ const Render = (() => {
   }
 
   function redraw(qi) {
+    if (_stressMode) return;
     for (const [id] of _edgeEntries) updateEdge(id, qi);
     _animationDirty = true;
   }
@@ -425,6 +427,10 @@ const Render = (() => {
   let _lastTs = null;
 
   function animLoop(ts) {
+    if (_stressMode) {
+      requestAnimationFrame(animLoop);
+      return;
+    }
     const playing = typeof State === 'undefined' || State.playing;
     const renderFrame = Animation.shouldRenderFrame(playing, _animationDirty);
     const dt = Animation.frameDelta(_lastTs, ts, playing);
@@ -704,7 +710,7 @@ const Render = (() => {
         }
 
         _edges[id] = {
-          line, isSensor, latlngs, lengthM, baseStyle,
+          line, isSensor, latlngs, lengthM, baseStyle, name,
           conf: confidence ?? null,   // static prior for certainty colouring
           t: 0, count: 0, activeCars: 0, hadData: false,
           dots, phase: Math.random(), // random starting phase per edge
@@ -756,6 +762,52 @@ const Render = (() => {
 
     onEdgeClick(fn) {
       _onEdgeClick = fn;
+    },
+
+    roadName(id) {
+      return _edges[id]?.name || '';
+    },
+
+    setStressMode(on) {
+      if (_stressMode === on) return;
+      _stressMode = on;
+      if (on) {
+        _stressLayers = L.layerGroup().addTo(_map);
+        for (const [, edge] of _edgeEntries) {
+          edge.line.setStyle(edge.baseStyle);
+          edge._styleKey = undefined;
+        }
+        if (_vehCtx) _vehCtx.clearRect(0, 0, _vehCanvas.width, _vehCanvas.height);
+        return;
+      }
+      _stressLayers.remove();
+      _stressLayers = null;
+      _lastTs = null;
+      redraw(typeof State !== 'undefined' ? State.qi : 0);
+    },
+
+    stressFrame(vehicles, incidents, targets) {
+      if (!_stressLayers) return;
+      _stressLayers.clearLayers();
+      const path = (id, style) => {
+        const points = _edges[id]?.latlngs;
+        if (points) L.polyline(points, { interactive: false, ...style }).addTo(_stressLayers);
+      };
+      for (const id of new Set(targets)) {
+        path(id, { color: '#0e7490', weight: 5, opacity: 0.75 });
+      }
+      for (const incident of incidents) {
+        const roadblock = incident.kind === 'roadblock';
+        path(incident.edge, { color: roadblock ? '#b91c1c' : '#c2410c', weight: 6,
+          opacity: 0.9, dashArray: roadblock ? null : '5 5' });
+      }
+      const colors = { normal: '#1d4ed8', aggressive: '#7e22ce', slow: '#166534' };
+      for (const [id, fraction, style] of vehicles) {
+        const geometry = edgeGeom(id);
+        if (!geometry) continue;
+        L.circleMarker(pointAlong(geometry, fraction), { radius: 3.5, interactive: false,
+          color: '#fff', weight: 1, fillColor: colors[style], fillOpacity: 0.95 }).addTo(_stressLayers);
+      }
     },
 
     setTrajectories(data) {

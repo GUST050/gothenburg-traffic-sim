@@ -7,14 +7,14 @@ which model may continue. See `AGENTS.md`.
 <!-- CURRENT_HANDOFF_START -->
 ## CURRENT_HANDOFF
 
-- Focus and status: Program robustness review completed locally; real Windows acceptance remains open.
-- Summary: The review covered date simulation, closure analysis, server startup and installation instructions. `serve.py` now rejects invalid TCP ports before binding and bounds the automatic search at 65535; README's simulation setup creates the virtual environment with Python 3.12 explicitly (3.11 is the documented alternative).
-- Files changed: `serve.py`, `tests/test_serve.py`, `README.md`, `ARCHITECTURE.md`, and current coordination blocks.
-- Checks: Repository pytest run before the port edit: 6951 passed, 52 skipped, 2 warnings. Main-flow selection: 490 passed, 1 skipped. Server suite after the port edit: 201 passed; after the final 65535 regression, 6 port-focused tests passed. All JavaScript tests and full repository Pylint passed using `/usr/bin/python3`; focused Pylint and `git diff --check` passed after the edit. Python 3.12 `serve.py --help` and syntax compilation passed.
-- Decisions and evidence: A direct or configured port 0 previously passed validation, although binding it would let the OS choose a different port than the printed URL. The unactivated local `python3` is 3.13, while the simulation instructions specify 3.11/3.12; `python3.12` is installed here. `make lint` outside a venv failed because that Python 3.13 lacks Pylint; the repository profile itself passed with the interpreter that has it.
-- Blockers or risks: No full SUMO campaign or real Windows/WSL end-to-end run was performed. The broad pytest run began before the final server patch; the server suite and port-focused tests cover the changed path. Two warnings remain from urllib3/LibreSSL and pandas date parsing in test data.
-- Suggested next action: Run both main workflows on Ubuntu 24.04 in WSL before claiming Windows runtime support; otherwise use the verified local gates for future code changes.
-- Actor notes: No real SUMO simulation, demand rebuild or Windows run was started.
+- Focus and status: Traffic stress-test workspace implemented on `codex/traffic-stress-lab`.
+- Summary: Users can run microscopic stress scenarios with custom traffic, driver rules, timed and live incidents, optional q50 traffic, and replay.
+- Files changed: The stress runner and contract, local API and map workspace, focused tests, README, architecture, and current coordination blocks.
+- Checks: Five real-SUMO tests passed, including a 10,000-car burst and windowed q50 input. The server suite passed 201 tests with four POSIX process-group tests deselected and a test-only Windows adapter. All eight JavaScript regression files, focused Pylint, `git diff --check`, and the headless Chrome diagnostic on the generated Gothenburg network passed.
+- Decisions and evidence: Accident events close selected lanes. Overlapping closures restore permissions at the end of the last incident. A Chrome run applied a live lane accident at second 1 and replayed all four trips with identical metrics.
+- Blockers or risks: The browser and HTTP diagnostics used a test-only Windows adapter for the server wrapper. No installed WSL distribution was available for production Linux verification. Prior date and road-closure acceptance in WSL remains open.
+- Suggested next action: Confirm the new workspace and the existing POSIX process-group tests on Linux.
+- Actor notes: Existing Docker work was preserved. Only diagnostic runs and a local network build were performed.
 <!-- CURRENT_HANDOFF_END -->
 
 ### Historical passage-speed handoff incorporated on 2026-09-21

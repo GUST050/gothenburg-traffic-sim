@@ -1,0 +1,64 @@
+body[data-task="stress"] #controls,
+body[data-task="stress"] #brand,
+body[data-task="stress"] #legend {
+  display: none;
+}
+
+#stress-panel {
+  position: absolute;
+  top: 4.2rem;
+  right: 0.75rem;
+  bottom: 1.65rem;
+  width: min(27rem, calc(100vw - 1.5rem));
+  z-index: 750;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 1rem;
+  color: var(--ink);
+  background: #101523;
+  border: 1px solid #53627a;
+  border-radius: 0.75rem;
+  font-size: 0.8rem;
+}
+
+#stress-panel [hidden] { display: none; }
+#stress-panel p { margin: 0.35rem 0 0.6rem; }
+#stress-panel details { border-top: 1px solid #39465b; padding: 0.6rem 0; }
+#stress-panel summary { cursor: pointer; font-weight: 700; }
+#stress-panel fieldset { border: 0; padding: 0; margin: 0.45rem 0; min-width: 0; }
+#stress-panel legend { font-weight: 700; }
+#stress-panel label { display: grid; gap: 0.2rem; }
+#stress-panel .stress-check { display: flex; align-items: center; gap: 0.35rem; }
+#stress-panel :is(input, select, textarea) {
+  width: 100%;
+  min-width: 0;
+  padding: 0.35rem;
+  color: var(--ink);
+  background: #191f32;
+  border: 1px solid #53627a;
+  border-radius: 0.3rem;
+  font-size: inherit;
+}
+#stress-panel input[type="checkbox"] { width: auto; }
+#stress-panel textarea { resize: vertical; font-family: monospace; }
+#stress-panel :is(button, input, select, summary, textarea, a):focus-visible {
+  outline: 2px solid #60c5fb;
+  outline-offset: 2px;
+}
+#stress-panel button[aria-pressed="true"] { border-color: #60c5fb; }
+.stress-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.45rem; margin: 0.4rem 0; }
+.stress-road { display: flex; gap: 0.35rem; margin: 0.15rem 0 0.3rem; }
+.stress-road button { flex-shrink: 0; }
+.stress-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
+.stress-list { display: grid; gap: 0.35rem; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.stress-list li { display: flex; gap: 0.5rem; justify-content: space-between; align-items: center; }
+.stress-note { color: var(--ink-2); overflow-wrap: anywhere; }
+#stress-results { overflow: auto; }
+#stress-results table { width: 100%; border-collapse: collapse; }
+#stress-results caption { padding: 0.35rem 0; font-weight: 700; text-align: left; }
+#stress-results :is(th, td) { text-align: right; padding: 0.25rem; border-bottom: 1px solid #39465b; }
+#stress-results :is(th, td):first-child { text-align: left; }
+
+@media (max-width: 720px) {
+  #stress-panel { top: auto; bottom: 1.1rem; max-height: 46vh; left: 0.75rem; }
+}

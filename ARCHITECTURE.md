@@ -2861,6 +2861,27 @@ Linux, Darwin and Windows library suffixes. It installs nothing. The subprocess 
 approved seed-worker budget and every process and memory cap stand as
 benchmarked.
 
+#### Microscopic traffic stress tests
+
+The local **Stresstesta trafik** workspace runs a one-second microscopic SUMO
+loop under TraCI. `stress_spec.py` validates directed passenger routes,
+arrival and incident schedules, and the driver rule grammar. `stress_lab.py`
+owns the SUMO process, applies controls at simulation step boundaries and
+keeps large, same-time requests compact while entry lanes are saturated.
+Lane permissions reflect the union of active incidents. The final incident
+on a lane restores its original permission. Detours keep the declared
+destination. Gridlock teleports are disabled.
+
+The `/api/stress` family uses the shared simulation slot, same-origin POST
+guard, durable job ledger and process-group cancellation. Each workspace
+under `runs/stress/` keeps the scenario, copied and digest-checked network,
+optional verified q50 route file, SUMO version, command receipts and terminal
+outcome. Commands carry client IDs and can be retried idempotently. Replay
+uses the recorded simulation seconds and retained input files. Live map
+snapshots display a sample of at most 600 vehicles. Counters include the
+entire entered population and requests still waiting to enter.
+Stress runs are diagnostic and write their outcomes only to their own workspace.
+
 ### F — Confidence (`validate_sim.py`) — CORE BUILT
 LOSO results (2026-07-05, whole day): the program recovers a median 32 %
 of a hidden station's traffic (range 0.06–0.83). CONFOUND WARNING (missing

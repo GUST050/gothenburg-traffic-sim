@@ -13,6 +13,7 @@ in seconds."""
 
 import errno
 import json
+import shutil
 import subprocess
 import sys
 import threading
@@ -132,8 +133,9 @@ def test_web_shell_is_responsive_accessible_and_uses_the_professional_palette():
     assert 'provider.js?v=17' in html
     assert 'text.js?v=2' in html
     assert 'polling.js?v=1' in html
-    assert 'render.js?v=18' in html
-    assert 'app.js?v=45' in html
+    assert 'render.js?v=19' in html
+    assert 'stress.js?v=1' in html
+    assert 'app.js?v=46' in html
 
 
 def _signal_scenario_spec(*, closure=False, simulation_mode="micro",
@@ -284,6 +286,76 @@ def wait_until(predicate, timeout=5, interval=0.02):
             return True
         time.sleep(interval)
     return False
+
+
+class TestStressWorkspace:
+    @pytest.fixture(autouse=True)
+    def stress_inputs(self, base_url, tmp_path, monkeypatch):
+        monkeypatch.setattr(serve, "STRESS_DIR", tmp_path / "stress")
+        monkeypatch.setattr(serve.stress_spec, "sumo_binary", lambda: Path("sumo"))
+        network = Path("tools/c1_temporary_closure_probe/net.net.xml")
+        shutil.copyfile(network, serve.SUMO_DIR / "net.net.xml")
+        with serve._stress_lock:
+            serve._stress_state.clear()
+            serve._stress_state["status"] = "idle"
+
+    def test_validate_program_and_options(self, base_url):
+        root = f"{base_url}/api/stress"
+        assert get_json_or_error(root)[0] == 405
+        _, options = get_json(f"{root}/options")
+        assert options["ready"]
+        assert "background_error" in options
+        assert any(edge["id"] == "direct_in" for edge in options["edges"])
+        assert post_json(f"{root}/validate-program", payload={"source": options["starter"]})[0] == 200
+        status, result = post_json_or_error(
+            f"{root}/validate-program", payload={"source": "on start -> speed 99"})
+        assert status == 400
+        assert "rad 1" in result["error"]
+        assert post_json_or_error(root, payload={"duration_s": 0})[0] == 400
+        assert not serve._sim_lock.locked()
+
+    def test_commands_are_idempotent_and_cancellation_releases_slot(self, base_url, monkeypatch):
+        entered = threading.Event()
+        release = threading.Event()
+
+        def fake_child(cmd, **kwargs):
+            entered.set()
+            release.wait(5)
+            assert serve.active_job_cancelled("stress")
+            return FakeCompletedProcess(returncode=1)
+
+        monkeypatch.setattr(serve, "run_in_new_session", fake_child)
+        root = f"{base_url}/api/stress"
+        _, created = post_json(root, payload={"duration_s": 90, "paused": True})
+        run = f"{root}/{created['run_id']}"
+        try:
+            assert entered.wait(5)
+            assert post_json_or_error(root, payload={"duration_s": 90})[0] == 409
+            assert get_json(f"{run}/status")[1]["status"] == "running"
+            command = {"id": "request-1", "action": "step"}
+            assert post_json(f"{run}/commands", payload=command)[0] == 202
+            assert post_json(f"{run}/commands", payload=command)[0] == 202
+            conflict = {**command, "action": "resume"}
+            assert post_json_or_error(f"{run}/commands", payload=conflict)[0] == 409
+            state = serve.stress_spec.read_json(serve.STRESS_DIR / created["run_id"] / "commands.json")
+            assert state["commands"] == [command]
+            assert post_json(f"{run}/commands", payload={"id": "stop", "action": "cancel"})[0] == 202
+        finally:
+            release.set()
+        assert wait_until(lambda: get_json(f"{run}/status")[1]["status"] == "cancelled")
+        assert wait_until(lambda: not serve._sim_lock.locked())
+        assert get_json_or_error(f"{run}/result")[0] == 409
+
+    def test_reconciled_run_has_durable_status_and_is_read_only(self, base_url):
+        run_id = "1" * 32
+        workspace = serve.STRESS_DIR / run_id
+        workspace.mkdir(parents=True)
+        serve.stress_spec.write_json(workspace / "request.json", {})
+        serve.stress_spec.write_json(workspace / "owner.json", {"job_id": "stress-recovery-test"})
+        serve.job_record("stress-recovery-test", kind="stress", status="orphaned")
+        run = f"{base_url}/api/stress/{run_id}"
+        assert get_json(f"{run}/status")[1]["status"] == "orphaned"
+        assert post_json_or_error(f"{run}/commands", payload={"id": "edit", "action": "resume"})[0] == 409
 
 
 class TestPing:
@@ -443,6 +515,13 @@ class TestServerStartup:
 
         monkeypatch.setattr(serve, "known_edges", lambda: frozenset())
         monkeypatch.setattr(serve, "ThreadingHTTPServer", FakeServer)
+        serve.main(["--port", "8123"])
+        assert seen["address"] == ("127.0.0.1", 8123)
+        # A container opts in explicitly; an empty value is still loopback.
+        monkeypatch.setenv(serve.BIND_HOST_ENV, "0.0.0.0")
+        serve.main(["--port", "8123"])
+        assert seen["address"] == ("0.0.0.0", 8123)
+        monkeypatch.setenv(serve.BIND_HOST_ENV, "  ")
         serve.main(["--port", "8123"])
         assert seen["address"] == ("127.0.0.1", 8123)
 

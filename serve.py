@@ -202,7 +202,8 @@ from traffic_sim.simulation.trajectory_contract import (
 from traffic_sim.simulation.search_workspace import load_search_workspace
 from traffic_sim.demand.route_support import combined_route_edges
 from traffic_sim.simulation.workspace import WorkspaceLock, workspace_holder
-from traffic_sim.simulation.runtime import sumo_home
+from traffic_sim.simulation.runtime import SumoRuntimeError, sumo_home
+from traffic_sim.simulation import stress_spec
 from traffic_sim.simulation.metadata import network_edge_ids
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -350,6 +351,7 @@ MONTHLY_TIMEOUT_S = _positive_env_seconds(
 # 2.3 GB peak RSS, so this stays well inside proven ground.
 SCENARIO_SEED_WORKERS = 3
 INTERACTIVE_WORKER_CAP_ENV = "TRAFFIC_SIM_INTERACTIVE_WORKER_CAP"
+BIND_HOST_ENV = "TRAFFIC_SIM_BIND_HOST"
 PORT     = 8000
 # How far past a busy default port to look for a free one. Enough for a
 # handful of forgotten servers, small enough that the printed URL stays
@@ -728,6 +730,9 @@ _optimize_lock = threading.Lock()  # guards _optimize_state below
 _optimize_state: dict = {"status": "idle"}
 _monthly_lock = threading.Lock()   # guards _monthly_state below
 _monthly_state: dict = {"status": "idle"}
+_stress_lock = threading.Lock()
+_stress_state: dict = {"status": "idle"}
+STRESS_DIR = ROOT / "runs" / "stress"
 # This replay starts no SUMO and therefore never owns the simulation slot.
 _delay_profile_lock = threading.Lock()
 _delay_profile_state: dict = {"status": "idle"}
@@ -740,6 +745,7 @@ _STATE_BY_KIND: dict = {
     "suggest": (_suggest_lock, _suggest_state),
     "optimize": (_optimize_lock, _optimize_state),
     "monthly": (_monthly_lock, _monthly_state),
+    "stress": (_stress_lock, _stress_state),
 }
 
 # There is only one simulation-class job at a time (_sim_lock). Keep the
@@ -1052,6 +1058,60 @@ def run_in_new_session(cmd: list[str], *, cwd: str,
             if _active_job["process"] is proc:
                 _active_job["process"] = None
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
+def _stress_workspace(run_id: str) -> Path | None:
+    if not isinstance(run_id, str) or not stress_spec.RUN_ID.fullmatch(run_id):
+        return None
+    workspace = STRESS_DIR / run_id
+    return workspace if (workspace / "request.json").is_file() else None
+
+
+def _stress_status(workspace: Path) -> dict:
+    snapshot = workspace / "snapshot.json"
+    payload = stress_spec.read_json(snapshot) if snapshot.is_file() else {}
+    with _stress_lock:
+        if _stress_state.get("run_id") == workspace.name:
+            return {**payload, **_stress_state}
+    terminal = workspace / "terminal.json"
+    if terminal.is_file():
+        return {**payload, **stress_spec.read_json(terminal)}
+    if (workspace / "result.json").is_file():
+        return {**payload, "status": "done", "run_id": workspace.name}
+    owner = workspace / "owner.json"
+    record = job_read(stress_spec.read_json(owner)["job_id"]) if owner.is_file() else None
+    return {**payload, "status": (record or {}).get("status", "orphaned"),
+            "job_id": (record or {}).get("id"), "run_id": workspace.name}
+
+
+def _run_stress(workspace: Path, duration: int, replay: Path | None) -> None:
+    terminal = {"run_id": workspace.name, "status": "error"}
+    try:
+        with _active_job_lock:
+            job_id = _active_job["job_id"]
+        stress_spec.write_json(workspace / "owner.json", {"job_id": job_id})
+        command = [sys.executable, "-m", "traffic_sim.simulation.stress_lab",
+                   str(workspace.resolve()), "--sumo-dir", str(SUMO_DIR.resolve())]
+        if replay:
+            command.extend(("--replay", str(replay.resolve())))
+        result = run_in_new_session(command, cwd=str(ROOT), timeout=duration + 1800)
+        if result.returncode == 0 and (workspace / "result.json").is_file():
+            terminal["status"] = "done"
+        elif active_job_cancelled("stress"):
+            terminal["status"] = "cancelled"
+        else:
+            terminal["error"] = result.stderr.strip()[:500] or "SUMO-körningen misslyckades"
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        terminal["error"] = str(exc)[:500]
+    finally:
+        try:
+            stress_spec.write_json(workspace / "terminal.json", terminal)
+        except OSError as exc:
+            print(f"stress: {exc}", file=sys.stderr)
+        with _stress_lock:
+            _stress_state.update(terminal)
+        finish_active_job("stress")
+        _sim_lock.release()
 
 
 @lru_cache(maxsize=4)
@@ -1897,6 +1957,9 @@ class Handler(SimpleHTTPRequestHandler):
                  "/api/optimize_signals", "/api/monthly_search", "/api/cancel")
 
     def do_GET(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if path == "/api/stress" or path.startswith("/api/stress/"):
+            return self._stress_get(path)
         if self.path.startswith("/api/ping"):
             return self._json(200, {"ok": True})
         if self.path.startswith("/api/close/status"):
@@ -1922,6 +1985,9 @@ class Handler(SimpleHTTPRequestHandler):
         if not self._same_origin_ok():
             return self._json(403, {"error": "förfrågan från främmande "
                                              "webbplats avvisad (CSRF-skydd)"})
+        path = urllib.parse.urlsplit(self.path).path
+        if path == "/api/stress" or path.startswith("/api/stress/"):
+            return self._stress_post(path)
         if self.path.startswith("/api/cancel"):
             return self._cancel()
         if self.path.startswith("/api/close/status"):
@@ -1952,6 +2018,127 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path.startswith("/api/monthly_search"):
             return self._monthly_search()
         return self._json(404, {"error": "okänd endpoint"})
+
+    def _stress_get(self, path: str) -> None:
+        if path == "/api/stress/options":
+            with _stress_lock:
+                latest = _stress_state.get("run_id")
+            options = {"ready": False, "latest_run_id": latest,
+                       "starter": stress_spec.STARTER}
+            try:
+                stress_spec.sumo_binary()
+                network = stress_spec.network_for(SUMO_DIR / "net.net.xml")
+                options.update(ready=True, edges=list(network.edges.values()),
+                               vehicle_budget=stress_spec.vehicle_budget())
+            except (OSError, ValueError, SumoRuntimeError, ET.ParseError) as exc:
+                options["error"] = f"Bygg SUMO-nätet först. {exc}"
+                return self._json(200, options)
+            try:
+                options["background"] = stress_spec.demand_options(SUMO_DIR)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                options["background_error"] = (
+                    "Sparad q50-trafik saknas eller matchar inte nätet. " + str(exc)[:200])
+            return self._json(200, options)
+        match = re.fullmatch(r"/api/stress/([a-f0-9]{32})/(status|result)", path)
+        if match:
+            workspace = _stress_workspace(match[1])
+            if workspace is None:
+                return self._json(404, {"error": "okänd stresskörning"})
+            if match[2] == "status":
+                return self._json(200, _stress_status(workspace))
+            result = workspace / "result.json"
+            if result.is_file():
+                return self._json(200, stress_spec.read_json(result))
+            return self._json(409, {"error": "körningen har ännu inget slutfört resultat"})
+        if path in {"/api/stress", "/api/stress/validate-program"} or path.endswith("/commands"):
+            return self._json(405, {"error": "använd POST"})
+        return self._json(404, {"error": "okänd endpoint"})
+
+    def _stress_post(self, path: str) -> None:
+        try:
+            body = self._json_body()
+            if path == "/api/stress/validate-program":
+                stress_spec.parse_program(body.get("source"))
+                return self._json(200, {"ok": True})
+            if path == "/api/stress":
+                return self._stress_start(body)
+            match = re.fullmatch(r"/api/stress/([a-f0-9]{32})/commands", path)
+            if match:
+                return self._stress_command(match[1], stress_spec.command_spec(body))
+        except (ValueError, KeyError, TypeError) as exc:
+            return self._json(400, {"error": str(exc)})
+        except (OSError, SumoRuntimeError, ET.ParseError) as exc:
+            return self._json(503, {"error": str(exc)})
+        if path == "/api/stress/options" or path.endswith(("/status", "/result")):
+            return self._json(405, {"error": "använd GET"})
+        return self._json(404, {"error": "okänd endpoint"})
+
+    def _stress_start(self, body: dict) -> None:
+        blocked = simulation_recovery_block()
+        if blocked:
+            return self._json(409, blocked)
+        stress_spec.sumo_binary()
+        replay_id = body.get("replay_run_id")
+        replay = None
+        if replay_id is not None:
+            replay = _stress_workspace(replay_id)
+            if replay is None or not (replay / "result.json").is_file():
+                return self._json(404, {"error": "ingen slutförd körning med det id:t"})
+            spec = stress_spec.read_json(replay / "result.json")["spec"]
+        if not _sim_lock.acquire(blocking=False):
+            return self._json(409, {"error": _busy_message()})
+        workspace = STRESS_DIR / os.urandom(16).hex()
+        try:
+            if replay is None:
+                network = stress_spec.network_for(SUMO_DIR / "net.net.xml")
+                spec = stress_spec.normalize_spec(body, network, stress_spec.vehicle_budget())
+                if spec["background"]:
+                    stress_spec.check_background(spec, stress_spec.demand_options(SUMO_DIR))
+            workspace.mkdir(parents=True)
+            stress_spec.write_json(workspace / "request.json", spec)
+        except Exception:
+            _sim_lock.release()
+            raise
+        with _stress_lock:
+            _stress_state.clear()
+            _stress_state.update(status="running", run_id=workspace.name,
+                                 replay=replay is not None)
+            try:
+                start_active_job("stress", {"stress_run_id": workspace.name,
+                                            "replay_run_id": replay_id},
+                                 _run_stress, (workspace, spec["duration_s"], replay))
+            except (OSError, RuntimeError) as exc:
+                _stress_state.update(status="error", error=str(exc))
+                raise OSError("stresskörningen kunde inte starta") from exc
+        return self._json(202, {"run_id": workspace.name, "status": "running"})
+
+    def _stress_command(self, run_id: str, command: dict) -> None:
+        workspace = _stress_workspace(run_id)
+        if workspace is None:
+            return self._json(404, {"error": "okänd stresskörning"})
+        path = workspace / "commands.json"
+        with _stress_lock:
+            manifest = stress_spec.read_json(path) if path.is_file() else {"commands": []}
+            commands = manifest["commands"]
+            previous = next((item for item in commands if item["id"] == command["id"]), None)
+            if previous is not None:
+                if previous != command:
+                    return self._json(409, {"error": "kommando-id används redan"})
+                return self._json(202, {"id": command["id"]})
+            active = _stress_state.get("run_id") == run_id
+            status = _stress_state["status"]
+            if active and command["action"] == "cancel" and status in {"running", "cancelling"}:
+                if status == "running" and cancel_active_job("stress"):
+                    _stress_state["status"] = "cancelling"
+                if _stress_state["status"] == "cancelling":
+                    return self._json(202, {"status": "cancelling", "id": command["id"]})
+            if not active or status != "running":
+                return self._json(409, {"error": "körningen tar inte emot kommandon"})
+            if _stress_state["replay"]:
+                return self._json(409, {"error": "replay följer den sparade tidslinjen"})
+            commands.append(command)
+            stress_spec.write_json(path, manifest)
+        return self._json(202, {"id": command["id"]})
 
     def _jobs(self) -> None:
         """E4 durable job records: /api/jobs (recent) or /api/jobs/<id>."""
@@ -3464,7 +3651,17 @@ def resolve_port(argv: Sequence[str] = ()) -> int:
     return resolve_options(argv).port
 
 
-def bind_server(port: int, port_is_explicit: bool
+def bind_host() -> str:
+    """Loopback unless the operator opts in with $TRAFFIC_SIM_BIND_HOST.
+
+    The only intended opt-in is a container: inside Docker, 127.0.0.1 is the
+    container's own loopback and a published port can never reach it. The
+    image sets 0.0.0.0 and the compose file publishes on the HOST's loopback
+    only, so the unauthenticated API stays as local as it is without Docker."""
+    return os.environ.get(BIND_HOST_ENV, "").strip() or "127.0.0.1"
+
+
+def bind_server(port: int, port_is_explicit: bool, host: str = "127.0.0.1"
                 ) -> tuple[ThreadingHTTPServer, int]:
     """Bind loopback, stepping past ports another program already holds.
 
@@ -3482,7 +3679,7 @@ def bind_server(port: int, port_is_explicit: bool
     last_port = min(port + span - 1, 65535)
     for candidate in range(port, last_port + 1):
         try:
-            return ThreadingHTTPServer(("127.0.0.1", candidate), Handler), candidate
+            return ThreadingHTTPServer((host, candidate), Handler), candidate
         except OSError as exc:
             if exc.errno == errno.EACCES:
                 raise SystemExit(
@@ -3525,7 +3722,8 @@ def main(argv: Sequence[str] = ()) -> None:
     # Mutating API endpoints have no authentication, so do not expose them
     # to the LAN by default. Explicit LAN support, if ever needed, should be
     # an intentional opt-in rather than the server's implicit bind address.
-    server, port = bind_server(options.port, options.port_is_explicit)
+    server, port = bind_server(options.port, options.port_is_explicit,
+                               bind_host())
     url = f"http://localhost:{port}"
     if port != options.port:
         print(f"Port {options.port} var upptagen — startar på {port} "

@@ -56,6 +56,7 @@
           traffic: 'Historisk trafik', forecast: 'Prognos', scenario: 'Scenario',
           demand: 'Simulera datum', closure: 'Vägavstängning',
           signals: 'Optimera signaler',
+          stress: 'Stresstesta trafik',
           history: 'Körhistorik',
         };
         let workspaceTask = 'home';
@@ -114,6 +115,14 @@
           }
           appendDefinition(list, 'Datum', args.date || args.start_date);
           appendDefinition(list, 'Källa', args.source);
+          if (record.kind === 'stress' && args.stress_run_id) {
+            const button = document.createElement('button');
+            button.className = 'action-btn';
+            button.textContent = 'Öppna stresskörningen';
+            button.addEventListener('click', () => openWorkspace('stress', args.stress_run_id));
+            historyDetailBody.replaceChildren(list, button);
+            return;
+          }
           if (spec) {
             appendDefinition(list, 'ScenarioSpec-id',
                              spec.scenario_id || spec.search_id);
@@ -1368,7 +1377,8 @@
           document.getElementById('task-home-local-note').hidden = apiAvailable;
         }
 
-        async function openWorkspace(task) {
+        async function openWorkspace(task, stressRunId = null) {
+          if (task !== 'stress') StressLab.close();
           document.getElementById('map').inert = task === 'history';
           workspaceTask = task;
           document.body.dataset.task = task;
@@ -1381,6 +1391,11 @@
           if (task === 'history') {
             document.getElementById('history-back').focus();
             await loadHistory();
+            return;
+          } else if (task === 'stress') {
+            document.getElementById('workspace-menu-btn').focus();
+            requestAnimationFrame(() => Render.invalidateSize());
+            await StressLab.open(stressRunId);
             return;
           } else if (task === 'traffic') {
             setMode(btnHist, histProvider);
@@ -1398,6 +1413,7 @@
         }
 
         function showTaskHome() {
+          StressLab.close();
           document.getElementById('map').inert = true;
           workspaceTask = 'home';
           document.body.dataset.task = 'home';
@@ -1723,6 +1739,7 @@
         });
 
         Render.onEdgeClick(id => {
+          if (workspaceTask === 'stress') return StressLab.pick(id);
           if (!closureTool) return;
           if (closureTool === 'monthly' && monthlyJobRunning) return;
           if (closureTool === 'suggest' && suggestJobRunning) return;

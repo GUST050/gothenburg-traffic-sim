@@ -1,0 +1,13 @@
+# docker compose up --build   →   http://localhost:8000
+services:
+  traffic-sim:
+    build: .
+    image: gothenburg-traffic-sim
+    # Host loopback only: the scenario API has no authentication.
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      # Cap concurrent SUMO/PFE workers when Docker has fewer CPUs than the
+      # host reports (the same knob start-wsl.sh sets). Unset = no cap.
+      TRAFFIC_SIM_INTERACTIVE_WORKER_CAP: ${TRAFFIC_SIM_INTERACTIVE_WORKER_CAP:-}
+    restart: unless-stopped

@@ -8,13 +8,13 @@ owners, states and approval formulas are not active workflow rules. See
 <!-- WORKFLOW_CONTROL_START -->
 ## WORKFLOW_CONTROL
 
-- Mode: Program robustness review.
-- Current focus: Check date simulation, closure analysis, startup and installation behavior without changing scientific validation rules.
-- Status: Broad test and lint gates pass locally; invalid server ports and ambiguous Python setup were repaired. Real Windows/WSL acceptance remains open.
-- Suggested next action: Verify Simulera datum and Vägavstängning end to end on Ubuntu 24.04 in WSL, then record the result.
+- Mode: Local simulator feature implementation.
+- Current focus: Microscopic traffic stress tests on `codex/traffic-stress-lab`.
+- Status: Implemented. Verified with SUMO 1.29 and a Chrome smoke test on the generated Gothenburg network.
+- Suggested next action: Confirm the production server and process-group lifecycle in the supported Linux runtime.
 - Eligible actors: Any capable actor.
-- Safety boundary: Keep exact validation results in historical research and evidence files. Current public summaries describe limitations without LOSO scores. Do not publish a scientific release claim or launch a new SUMO campaign.
-- Updated: 2026-09-23.
+- Safety boundary: Use stress results as local diagnostic runs. Keep published scenario and scientific validation gates in their existing workflows.
+- Updated: 2026-12-08.
 <!-- WORKFLOW_CONTROL_END -->
 
 ### Historical passage-speed workflow snapshot incorporated on 2026-09-21
@@ -707,16 +707,16 @@ owners, states and approval formulas are not active workflow rules. See
 <!-- ACTIVE_TASK_START -->
 ## ACTIVE_TASK
 
-### PROGRAM-REVIEW-2026-09-23 — Robustness and error review
+### STRESS-LAB-2026-12-08 — Traffic stress-test workspace
 
-- Status: Local review and fixes complete; Windows/WSL runtime validation is a separate open item.
-- Objective and scope: Review the program's two main workflows and startup path for reproducible errors, preserving the existing simulation and evidence contracts.
-- Completion outcome: Reject TCP ports outside 1–65535 before binding so the printed URL cannot contain port 0; keep automatic port search inside the valid range. README now selects a supported Python version for simulation setup.
-- Context or checkpoints: The repository-wide pytest run passed before the port edit; the complete server test file and new port regressions passed against the edited server. The local unactivated `python3` is 3.13 and lacks Pylint, while the documented simulation environment supports 3.11/3.12.
-- Primary files: `serve.py`, `tests/test_serve.py`, `README.md`, `ARCHITECTURE.md`, `TASKS.md`, `AGENT_NOTES.md`.
-- Constraints and safety: Do not weaken validation or provenance gates, launch an expensive SUMO campaign, or claim Windows hardware verification without running it.
-- Acceptance criteria: Invalid CLI, environment and direct-bind ports fail with a clear message; a busy port search stops at 65535; existing valid ports and main workflow tests stay green.
-- Useful checks: `pytest tests/ -q --maxfail=8` (6951 passed, 52 skipped, baseline before port edit); `pytest tests/test_serve.py -q` (201 passed after port edit); final port-targeted tests (6 passed); full Pylint with `/usr/bin/python3`; JavaScript tests and `git diff --check` pass.
+- Status: Implemented and tested with real SUMO and the local Chrome diagnostic. Supported Linux acceptance remains open.
+- Objective and scope: Configure origin–destination vehicle groups, selectable and programmable driving styles, timed and live roadblocks and lane accidents, and optional fingerprinted q50 background demand.
+- Completion outcome: The local map runs, pauses and steps a microscopic scenario, applies live changes at recorded simulation seconds, and exports diagnostic results and a reproducible replay.
+- Context or checkpoints: The stress workspace uses the shared simulation lifecycle and stores snapshots under `runs/stress/`. Chrome verified a scripted group, a live accident at second 1, all four trips arriving and a replay with identical metrics.
+- Primary files: `traffic_sim/simulation/stress_lab.py`, `traffic_sim/simulation/stress_spec.py`, `serve.py`, and the stress workspace under `web/`.
+- Constraints and safety: Scope runs to local experiments. Preserve the existing uncommitted Docker work and publication gates.
+- Acceptance criteria: The simulator supports bursts and intervals, route responses to overlapping incidents, usable open lanes, consistent queue accounting, and identical replay under the saved inputs and SUMO version.
+- Useful checks: `python -m pytest -q tests/test_stress_lab.py tests/test_serve.py`, `node --test tests/js/*.test.js`, and the local map smoke test.
 <!-- ACTIVE_TASK_END -->
 
 ### Historical passage research task incorporated on 2026-09-21
